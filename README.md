@@ -39,7 +39,7 @@ Game\
 ```
 
 4. Çeviri dosyaları (`.tsv`) `TurkceYama.asi` ile aynı klasörde durmalıdır. İndirdiğiniz pakette yoksa
-   elinizdeki `.tsv` dosyalarını bu klasöre kopyalayın (eski yamada `Game	r_yama\` klasöründedir).
+   elinizdeki `.tsv` dosyalarını bu klasöre kopyalayın (eski yamada `Game\tr_yama\` klasöründedir).
 5. Oyunu başlatın. Menüler Türkçe geliyorsa yama çalışıyordur.
 
 `TurkceYama.asi` mutlaka `mods\TurkceYama\` klasörünün içinde olmalı; ScriptHookVI, `mods\` içine
