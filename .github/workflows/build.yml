@@ -1,0 +1,43 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build
+        shell: cmd
+        run: build.bat
+      - name: Self-test
+        shell: cmd
+        run: out\turkce_yama_test.exe test 1234abcd
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg\mods\TurkceYama | Out-Null
+          Copy-Item out\TurkceYama.asi pkg\mods\TurkceYama\
+          if (Test-Path ceviri) { Copy-Item ceviri\*.tsv pkg\mods\TurkceYama\ }
+          Copy-Item README.md, LICENSE pkg\mods\TurkceYama\
+          Compress-Archive -Path pkg\mods -DestinationPath TurkceYama.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TurkceYama
+          path: TurkceYama.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: TurkceYama.zip
+          generate_release_notes: true

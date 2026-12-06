@@ -1,0 +1,5 @@
+; Import library definition for ScriptHookVI.dll (only what this mod links against).
+LIBRARY ScriptHookVI
+EXPORTS
+    shviGetStatus
+    shviVersion
