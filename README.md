@@ -38,9 +38,7 @@ Game\
       └─ ...
 ```
 
-4. Çeviri dosyaları (`.tsv`) `TurkceYama.asi` ile aynı klasörde durmalıdır. İndirdiğiniz pakette yoksa
-   elinizdeki `.tsv` dosyalarını bu klasöre kopyalayın (eski yamada `Game\tr_yama\` klasöründedir).
-5. Oyunu başlatın. Menüler Türkçe geliyorsa yama çalışıyordur.
+4. Oyunu başlatın. Menüler Türkçe geliyorsa yama çalışıyordur.
 
 `TurkceYama.asi` mutlaka `mods\TurkceYama\` klasörünün içinde olmalı; ScriptHookVI, `mods\` içine
 doğrudan atılmış `.asi` dosyalarını bilerek yüklemez.
@@ -85,6 +83,12 @@ diye bakın (`mods\ScriptHookVI\ScriptHookVI.log` içinde `mod TurkceYama: loade
 Desteklenen oyun sürümü: Xbox başlık derlemesi **930.048.020** (darner ile çalışan sürüm).
 
 ## Çeviri dosyaları
+
+> **Çeviri makine çevirisidir.** Yaklaşık 572 bin satırın tamamı yapay zekâ ile çevrildi ve elle gözden
+> geçirilmedi; hatalar var (örneğin bazı yer adları da çevrilmiş). Düzeltmelere açığız: `ceviri\`
+> klasöründeki ilgili satırı düzeltip pull request gönderebilir ya da issue açabilirsiniz.
+
+Depodaki çeviri dosyaları `ceviri\` klasöründedir; sürüm paketinde `mods\TurkceYama\` içine konur.
 
 Çeviriler `mods\TurkceYama\` içindeki `.tsv` dosyalarından okunur. İstediğiniz kadar dosya koyabilirsiniz;
 dosyalar ada göre sırayla yüklenir, aynı hash iki kez geçerse sonra yüklenen geçerli olur.
