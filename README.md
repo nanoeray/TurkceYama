@@ -17,7 +17,7 @@ ScriptHookVI, GTA V'teki ScriptHookV'nin karşılığıdır: oyuna modları yük
   kendi klasöründe durur. Böylece yama oyunun kendi dosyalarının arasına karışmaz, başka modlarla
   (ör. trainer) yan yana çalışır ve tek klasörü silerek kaldırılır.
 
-ScriptHookVI'yı buradan indirin: **SCRIPTHOOKVI_URL**
+ScriptHookVI'yı buradan indirin: **https://github.com/nanoeray/ScriptHookVI** ([son sürüm](https://github.com/nanoeray/ScriptHookVI/releases/latest))
 
 ## Kurulum
 
@@ -38,7 +38,9 @@ Game\
       └─ ...
 ```
 
-4. Oyunu başlatın. Menüler Türkçe geliyorsa yama çalışıyordur.
+4. Çeviri dosyaları (`.tsv`) `TurkceYama.asi` ile aynı klasörde durmalıdır. İndirdiğiniz pakette yoksa
+   elinizdeki `.tsv` dosyalarını bu klasöre kopyalayın (eski yamada `Game	r_yama\` klasöründedir).
+5. Oyunu başlatın. Menüler Türkçe geliyorsa yama çalışıyordur.
 
 `TurkceYama.asi` mutlaka `mods\TurkceYama\` klasörünün içinde olmalı; ScriptHookVI, `mods\` içine
 doğrudan atılmış `.asi` dosyalarını bilerek yüklemez.
