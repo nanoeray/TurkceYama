@@ -23,9 +23,10 @@
 #endif
 
 #define MOD_NAME "TurkceYama"
-#define MOD_VERSION "1.0.0"
+#define MOD_VERSION "1.0.1"
 
-typedef const char* (*LookupFn)(uint32_t hash, uint32_t flags);
+// The game's lookup: text of 'hash' in text bank 'bank', or null if that bank does not hold it.
+typedef const char* (*LookupFn)(uint32_t bank, uint32_t hash);
 
 struct Entry { uint32_t hash; uint32_t offset; };
 static std::vector<Entry> g_entries;       // sorted by hash, read-only once the hook is in
@@ -158,15 +159,18 @@ static void DumpOriginal(uint32_t hash, const char* text)
     LeaveCriticalSection(&g_lock);
 }
 
-static const char* Hooked(uint32_t hash, uint32_t flags)
+// The game walks its loaded text banks and asks each one for the hash until one answers. The original
+// runs first, so a bank that does not hold the text still answers null and the walk goes on as before.
+static const char* Hooked(uint32_t bank, uint32_t hash)
 {
+    const char* text = g_original(bank, hash);
+    if (!text) return nullptr;
     auto it = std::lower_bound(g_entries.begin(), g_entries.end(), hash, [](const Entry& e, uint32_t h) { return e.hash < h; });
     if (it != g_entries.end() && it->hash == hash) {
         if (InterlockedIncrement(&g_served) == 1) Log("first translation served (hash %08x)", hash);
         return g_pool.data() + it->offset;
     }
-    const char* text = g_original(hash, flags);
-    if (cfg_dumpEn && text && *text) DumpOriginal(hash, text);
+    if (cfg_dumpEn && *text) DumpOriginal(hash, text);
     return text;
 }
 
@@ -285,7 +289,7 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID)
 #else
 // Self-test: turkce_yama_test.exe <folder with tsv files> <hash hex> - builds a stand-in for the game's call
 // site, installs the hook on it and checks both the translated and the pass-through path.
-static const char* FakeLookup(uint32_t hash, uint32_t) { static char b[32]; sprintf(b, "orig-%08x", hash); return b; }
+static const char* FakeLookup(uint32_t bank, uint32_t hash) { static char b[32]; if (bank == 7) return nullptr; sprintf(b, "orig-%08x", hash); return b; }
 int wmain(int argc, wchar_t** argv)
 {
     if (argc < 3) return 2;
@@ -305,12 +309,12 @@ int wmain(int argc, wchar_t** argv)
     memcpy(p, post, sizeof post);
     auto call = (const char* (*)(uint32_t, uint32_t))fn;
     uint32_t known = wcstoul(argv[2], nullptr, 16);
-    bool ok = !strcmp(call(known, 0), FakeLookup(known, 0));
+    bool ok = !strcmp(call(3, known), FakeLookup(3, known));
     cfg_log = false;
     int rc = InstallHook(img, img + 0x10000, img, img + 0x10000);
-    const char* a = call(known, 0); const char* b = call(0x00000001, 0);
+    const char* a = call(3, known); const char* b = call(3, 0x00000001); const char* c = call(7, known);
     printf("install=%d  %08x -> \"%s\"  00000001 -> \"%s\"  served=%ld\n", rc, known, a, b, g_served);
-    ok = ok && rc == 0 && strncmp(a, "orig-", 5) && !strcmp(b, "orig-00000001") && g_served == 1 && InstallHook(img, img + 0x10000, img, img + 0x10000) == 2;
+    ok = ok && rc == 0 && !c && strncmp(a, "orig-", 5) && !strcmp(b, "orig-00000001") && g_served == 1 && InstallHook(img, img + 0x10000, img, img + 0x10000) == 2;
     puts(ok ? "RESULT: PASS" : "RESULT: FAIL");
     return ok ? 0 : 1;
 }
