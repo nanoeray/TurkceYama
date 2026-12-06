@@ -16,28 +16,33 @@
 #include <string>
 #include <vector>
 #include <algorithm>
-#include <unordered_set>
 
 #ifndef TRYAMA_TEST
 #include "main.h"
 #endif
 
 #define MOD_NAME "TurkceYama"
-#define MOD_VERSION "1.0.1"
+#define MOD_VERSION "1.0.2"
 
-// The game's lookup: text of 'hash' in text bank 'bank', or null if that bank does not hold it.
-typedef const char* (*LookupFn)(uint32_t bank, uint32_t hash);
+// The game's lookup: the text object of 'hash' in text bank 'bank', or null if that bank does not hold it.
+// A text object is a C++ object of the game: its first field is a table of 8 virtual functions. Function 1
+// fills a small result block for the caller; the pointer to the text itself is at +0x18 of that block.
+typedef void* (*LookupFn)(uint32_t bank, uint32_t hash);
+
+// What the hook hands back instead: an object that passes every call on to the game's own object and
+// only swaps the text pointer in the result of function 1.
+struct Proxy { void** vtable; void* original; const char* text; };
+static std::vector<Proxy> g_proxies;       // one per entry, same order as g_entries
+static void* g_vtable[8];
 
 struct Entry { uint32_t hash; uint32_t offset; };
 static std::vector<Entry> g_entries;       // sorted by hash, read-only once the hook is in
 static std::string g_pool;                 // all translated strings, NUL separated
 static LookupFn g_original;
 static wchar_t g_dir[MAX_PATH];
-static bool cfg_enabled = true, cfg_safeFont = true, cfg_dumpEn = false, cfg_log = true;
+static bool cfg_enabled = true, cfg_safeFont = true, cfg_log = true;
 static volatile LONG g_served;
 static CRITICAL_SECTION g_lock;
-static std::unordered_set<uint32_t>* g_dumped;
-static FILE* g_dumpFile;
 
 static void Log(const char* fmt, ...)
 {
@@ -137,41 +142,34 @@ static int LoadAll()
         g_entries[w++] = g_entries[i];
     }
     g_entries.resize(w);
+    g_proxies.resize(w);
+    for (size_t i = 0; i < w; ++i) g_proxies[i] = { g_vtable, nullptr, g_pool.data() + g_entries[i].offset };
     return files;
 }
 
 // ---------------------------------------------------------------------------------------------- the hook
-static void DumpOriginal(uint32_t hash, const char* text)
+typedef bool (*TextFn)(void* self, uint64_t a, uint64_t* result, uint64_t b);
+static bool ProxyGetText(Proxy* self, uint64_t a, uint64_t* result, uint64_t b)
 {
-    EnterCriticalSection(&g_lock);
-    if (!g_dumped) g_dumped = new std::unordered_set<uint32_t>();
-    if (g_dumped->insert(hash).second) {
-        if (!g_dumpFile) { wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%s\\dump_en.tsv", g_dir); g_dumpFile = _wfopen(p, L"ab"); }
-        if (g_dumpFile) {
-            fprintf(g_dumpFile, "%08x\t", hash);
-            for (const char* c = text; *c; ++c) {
-                if (*c == '\n') fputs("\\n", g_dumpFile); else if (*c == '\t') fputs("\\t", g_dumpFile);
-                else if (*c == '\\') fputs("\\\\", g_dumpFile); else if (*c != '\r') fputc(*c, g_dumpFile);
-            }
-            fputs("\t\n", g_dumpFile); fflush(g_dumpFile);
-        }
-    }
-    LeaveCriticalSection(&g_lock);
+    void* o = self->original;
+    if (!o || !result) return false;
+    bool ok = ((TextFn)(*(void***)o)[1])(o, a, result, b);
+    if (ok && self->text) result[3] = (uint64_t)self->text;
+    return ok;
 }
 
 // The game walks its loaded text banks and asks each one for the hash until one answers. The original
 // runs first, so a bank that does not hold the text still answers null and the walk goes on as before.
-static const char* Hooked(uint32_t bank, uint32_t hash)
+static void* Hooked(uint32_t bank, uint32_t hash)
 {
-    const char* text = g_original(bank, hash);
-    if (!text) return nullptr;
+    void* object = g_original(bank, hash);
+    if (!object) return nullptr;
     auto it = std::lower_bound(g_entries.begin(), g_entries.end(), hash, [](const Entry& e, uint32_t h) { return e.hash < h; });
-    if (it != g_entries.end() && it->hash == hash) {
-        if (InterlockedIncrement(&g_served) == 1) Log("first translation served (hash %08x)", hash);
-        return g_pool.data() + it->offset;
-    }
-    if (cfg_dumpEn && *text) DumpOriginal(hash, text);
-    return text;
+    if (it == g_entries.end() || it->hash != hash) return object;
+    Proxy* p = &g_proxies[it - g_entries.begin()];
+    p->original = object;
+    if (InterlockedIncrement(&g_served) == 1) Log("first translation served (hash %08x)", hash);
+    return p;
 }
 
 // mov ecx,[rsp+2C] / mov edx,esi (89 F2) / call lookup / dec r12 / test rax,rax
@@ -196,7 +194,7 @@ static uint8_t* AllocNear(uint8_t* target)
         for (int s = 0; s < 2; ++s) {
             uintptr_t a = s ? t - d : t + d;
             if (s && d > t) continue;
-            void* m = VirtualAlloc((void*)a, 64, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            void* m = VirtualAlloc((void*)a, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
             if (m) return (uint8_t*)m;
         }
     }
@@ -217,8 +215,16 @@ static int InstallHook(uint8_t* lo, uint8_t* hi, uint8_t* image, uint8_t* imageE
     uint8_t* stub = AllocNear(call);
     if (!stub) { Log("no memory near the game code for the jump stub, nothing changed"); return 3;}
     stub[0] = 0x48; stub[1] = 0xB8; void* h = (void*)Hooked; memcpy(stub + 2, &h, 8); stub[10] = 0xFF; stub[11] = 0xE0;   // mov rax,imm64 / jmp rax
-    DWORD old; VirtualProtect(stub, 64, PAGE_EXECUTE_READ, &old);
-    FlushInstructionCache(GetCurrentProcess(), stub, 64);
+    // Pass-through functions of the proxy: mov rcx,[rcx+8] / test rcx,rcx / je +6 / mov rax,[rcx] / jmp [rax+n*8] / xor eax,eax / ret
+    for (int i = 0; i < 8; ++i) {
+        uint8_t* t = stub + 16 + i * 24;
+        const uint8_t code[] = { 0x48, 0x8B, 0x49, 0x08, 0x48, 0x85, 0xC9, 0x74, 0x06, 0x48, 0x8B, 0x01, 0xFF, 0x60, (uint8_t)(i * 8), 0x31, 0xC0, 0xC3 };
+        memcpy(t, code, sizeof code);
+        g_vtable[i] = t;
+    }
+    g_vtable[1] = (void*)ProxyGetText;
+    DWORD old; VirtualProtect(stub, 4096, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), stub, 4096);
     g_original = (LookupFn)target;
     int32_t newRel = (int32_t)(stub - (call + 5));
     if (!VirtualProtect(call + 1, 4, PAGE_EXECUTE_READWRITE, &old)) { Log("cannot make the call site writable (%lu), nothing changed", GetLastError()); return 4; }
@@ -240,13 +246,12 @@ static void LoadConfig()
                   "; 1 = translation on, 0 = off (original English)\nenabled=1\n"
                   "; 1 = replace the letters the game font lacks (g-breve, s-cedilla, dotless i, dotted I) with g/s/i/I\n"
                   "; 0 = raw UTF-8\nsafe_font=1\n"
-                  "; translator tool: 1 = write every untranslated text the game asks for to dump_en.tsv\ndump_en=0\n"
                   "; 1 = write " MOD_NAME ".log\nlog=1\n", f);
             fclose(f);
         }
     }
     cfg_enabled = IniFlag(ini, L"enabled", true); cfg_safeFont = IniFlag(ini, L"safe_font", true);
-    cfg_dumpEn = IniFlag(ini, L"dump_en", false); cfg_log = IniFlag(ini, L"log", true);
+    cfg_log = IniFlag(ini, L"log", true);
 }
 
 #ifndef TRYAMA_TEST
@@ -259,7 +264,7 @@ static DWORD WINAPI Worker(void*)
     DWORD t0 = GetTickCount();
     int files = LoadAll();
     Log("%d files, %u entries, %u ms, safe_font=%d", files, (unsigned)g_entries.size(), (unsigned)(GetTickCount() - t0), (int)cfg_safeFont);
-    if (g_entries.empty() && !cfg_dumpEn) { Log("no translations found beside the mod, nothing changed"); return 0; }
+    if (g_entries.empty()) { Log("no translations found beside the mod, nothing changed"); return 0; }
     uint8_t* base = nullptr;
     for (int i = 0; i < 1200 && !base; ++i) {            // the game image appears a little after start
         ShviStatus st = { sizeof(ShviStatus) }; shviGetStatus(&st);
@@ -289,7 +294,17 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID)
 #else
 // Self-test: turkce_yama_test.exe <folder with tsv files> <hash hex> - builds a stand-in for the game's call
 // site, installs the hook on it and checks both the translated and the pass-through path.
-static const char* FakeLookup(uint32_t bank, uint32_t hash) { static char b[32]; if (bank == 7) return nullptr; sprintf(b, "orig-%08x", hash); return b; }
+struct FakeText { void** vtable; uint32_t hash; char text[32]; };
+static bool FakeGetText(FakeText* t, uint64_t, uint64_t* result, uint64_t) { result[3] = (uint64_t)t->text; return true; }
+static uint64_t FakeOther(FakeText* t) { return 1000 + t->hash; }
+static void* g_fakeVt[8] = { (void*)FakeOther, (void*)FakeGetText, (void*)FakeOther, (void*)FakeOther, (void*)FakeOther, (void*)FakeOther, (void*)FakeOther, (void*)FakeOther };
+static void* FakeLookup(uint32_t bank, uint32_t hash)
+{
+    static FakeText t[2]; static int n;
+    if (bank == 7) return nullptr;
+    FakeText* o = &t[n++ & 1]; o->vtable = g_fakeVt; o->hash = hash; sprintf(o->text, "orig-%08x", hash); return o;
+}
+static const char* TextOf(void* object) { uint64_t r[6] = {}; return ((TextFn)(*(void***)object)[1])(object, 0, r, 0) ? (const char*)r[3] : nullptr; }
 int wmain(int argc, wchar_t** argv)
 {
     if (argc < 3) return 2;
@@ -307,14 +322,16 @@ int wmain(int argc, wchar_t** argv)
     memcpy(p, SITE, sizeof SITE); int32_t rel = (int32_t)(thunk - (p + 11)); memcpy(p + 7, &rel, 4); p += sizeof SITE;
     const uint8_t post[] = { 0x48, 0x83, 0xC4, 0x38, 0x41, 0x5C, 0x5E, 0xC3 };
     memcpy(p, post, sizeof post);
-    auto call = (const char* (*)(uint32_t, uint32_t))fn;
+    auto call = (void* (*)(uint32_t, uint32_t))fn;
     uint32_t known = wcstoul(argv[2], nullptr, 16);
-    bool ok = !strcmp(call(3, known), FakeLookup(3, known));
-    cfg_log = false;
+    bool ok = !strncmp(TextOf(call(3, known)), "orig-", 5);
     int rc = InstallHook(img, img + 0x10000, img, img + 0x10000);
-    const char* a = call(3, known); const char* b = call(3, 0x00000001); const char* c = call(7, known);
-    printf("install=%d  %08x -> \"%s\"  00000001 -> \"%s\"  served=%ld\n", rc, known, a, b, g_served);
-    ok = ok && rc == 0 && !c && strncmp(a, "orig-", 5) && !strcmp(b, "orig-00000001") && g_served == 1 && InstallHook(img, img + 0x10000, img, img + 0x10000) == 2;
+    void* a = call(3, known); void* b = call(3, 0x00000001); void* c = call(7, known);
+    std::string ta = a ? TextOf(a) : "(null)", tb = b ? TextOf(b) : "(null)";
+    bool forwards = a != nullptr;
+    for (int i = 0; a && i < 8; ++i) if (i != 1 && ((uint64_t (*)(void*))(*(void***)a)[i])(a) != 1000ull + known) forwards = false;
+    printf("install=%d  %08x -> \"%s\"  00000001 -> \"%s\"  missing bank -> %p  other functions pass through: %d  served=%ld\n", rc, known, ta.c_str(), tb.c_str(), c, (int)forwards, g_served);
+    ok = ok && rc == 0 && !c && forwards && strncmp(ta.c_str(), "orig-", 5) && tb == "orig-00000001" && g_served == 1 && InstallHook(img, img + 0x10000, img, img + 0x10000) == 2;
     puts(ok ? "RESULT: PASS" : "RESULT: FAIL");
     return ok ? 0 : 1;
 }

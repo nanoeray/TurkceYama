@@ -62,7 +62,6 @@ Dosya ilk çalıştırmada kendiliğinden oluşur. Değişiklikler oyunu yeniden
 |---|---|---|
 | `enabled` | `1` | `1` = Türkçe, `0` = yama kapalı (özgün İngilizce) |
 | `safe_font` | `1` | `1` = oyun fontunda bulunmayan harfler değiştirilir: ğ→g, ş→s, ı→i, İ→I (ç, ö, ü korunur). `0` = metin olduğu gibi verilir |
-| `dump_en` | `0` | Çevirmenler için: `1` olursa oyunun istediği, çevirisi olmayan her metin `dump_en.tsv` dosyasına yazılır |
 | `log` | `1` | `TurkceYama.log` dosyasını yazar |
 
 ## Sorun giderme
@@ -101,8 +100,8 @@ HASH_HEX <TAB> TÜRKÇE METİN
 HASH_HEX <TAB> İNGİLİZCE METİN <TAB> TÜRKÇE METİN
 ```
 
-- Üç sütunlu satırda üçüncü sütun boşsa satır atlanır. `dump_en=1` ile üretilen `dump_en.tsv` bu
-  biçimdedir: kopyalayıp üçüncü sütunu doldurarak çeviri yapabilirsiniz.
+- Üç sütunlu satırda üçüncü sütun boşsa satır atlanır; yarım kalmış bir çeviri dosyasını bu hâliyle
+  kullanabilirsiniz.
 - Kaçış dizileri: `\n` (yeni satır), `\t` (sekme), `\\` (ters eğik çizgi).
 - Oyunun etiketlerini (`~r~`, `~s~`, `~n~`, `~sl:...~` vb.) olduğu gibi bırakın.
 - `dump_en.tsv` adlı dosya hiçbir zaman çeviri olarak yüklenmez.
